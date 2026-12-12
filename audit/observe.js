@@ -85,9 +85,12 @@ export async function startMeasure(context, page, files) {
   return {measure, done};
 }
 
+export const supplementJsBudget = 11500;
+
 export function compareBuilds(single, split) {
   assert.deepEqual(single.business, split.business);
-  const [cold, change, detail, survey, queue, edition, final] = split.stages;
+  const [cold, change, supplement, saved, detail, queue, blocked, edition, listed, archived, last] =
+    split.stages;
   const names = stage => stage.js.map(item => item.source);
   assert.deepEqual(names(cold), ['start.js']);
   assert.deepEqual(cold.api.map(item => item.path), ['/api/board']);
@@ -104,12 +107,23 @@ export function compareBuilds(single, split) {
   assert.ok(change.rasters.every(item => item.path.startsWith('/api/raster/overview/late/')));
   assert.ok(cold.jsBytes <= single.stages[0].jsBytes * 0.8);
   assert.ok(cold.jsTransfer < single.stages[0].jsTransfer);
+  assert.deepEqual(names(supplement), ['survey.js']);
+  assert.equal(supplement.rasters.length, 0);
+  assert.deepEqual(supplement.api.map(item => item.path), ['/api/plot/terrace']);
+  assert.deepEqual(names(saved), []);
   assert.deepEqual(names(detail), ['detail.js']);
   assert.deepEqual(detail.rasters.map(item => item.path).sort(),
     ['/api/raster/detail/early/1/1', '/api/raster/detail/late/1/1']);
-  assert.deepEqual(names(survey), ['survey.js']);
   assert.deepEqual(names(queue), ['queue.js']);
-  assert.deepEqual(names(edition), ['atlas.js']);
-  assert.equal(final.js.length, 0);
+  assert.deepEqual(names(blocked), ['atlas.js']);
+  assert.deepEqual(names(edition), []);
+  assert.deepEqual(names(listed), []);
+  assert.deepEqual(names(archived), []);
+  assert.deepEqual(archived.api.map(item => item.path), ['/api/editions/A-001/plots/terrace']);
+  assert.equal(last.js.length, 0);
   assert.ok(single.stages.slice(1).every(item => item.js.length === 0));
+  const spent = split.stages.slice(0, split.stages.indexOf(supplement) + 1)
+    .reduce((sum, stage) => sum + stage.jsTransfer, 0);
+  assert.ok(spent <= supplementJsBudget,
+    '补证旅程新增 JavaScript 实际传输 ' + spent + ' 字节，超过 ' + supplementJsBudget);
 }

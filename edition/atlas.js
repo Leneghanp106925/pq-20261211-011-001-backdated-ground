@@ -13,6 +13,9 @@ export function selectedPlot(state, id) {
     shape, status, revision: plot.revision, observation, evaluation,
     review: currentReview(plot), previousReview: plot.review,
     history: plot.history, visits: plot.visits,
+    editions: Object.values(state.editions)
+      .filter(record => record.rows.some(row => row.id === id))
+      .map(({id, heading, at}) => ({id, heading, at})),
   };
 }
 

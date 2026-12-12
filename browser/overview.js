@@ -16,6 +16,7 @@ export async function scene({board, period, signal, go}) {
       const found = board.summary.find(item => item.id === plot.id);
       return e('li', {class: 'card'}, e('div', {}, e('h3', {}, caption(plot)),
         e('p', {}, found.stage + (found.result ? ' · ' + board.outcomes[found.result] : ''))),
-        action('打开 ' + plot.label, () => go({view: 'detail', id: plot.id})));
+        action('打开 ' + plot.label, () => go({view: 'detail', id: plot.id})),
+        action('现场补证 ' + plot.label, () => go({view: 'survey', id: plot.id})));
     })));
 }

@@ -6,7 +6,7 @@ import {triage} from '../survey/queue.js';
 import {edition, difference, selectedPlot, report} from '../edition/atlas.js';
 import {counts, archivedPlot} from '../edition/provenance.js';
 import {verify} from '../edition/integrity.js';
-import {harness, observed, verdict, publicInput} from './helpers.js';
+import {harness, observed, late, verdict, publicInput} from './helpers.js';
 
 test('只有直接观测可以补足细看覆盖缺口，三类证据互相制约', t => {
   const app = harness(t);
@@ -113,4 +113,77 @@ test('一致性检查识别病态观察时序、错误的判读和成果证据',
   const dishonest = structuredClone(truth);
   dishonest.editions['A-001'].rows[0].observation.day = 8;
   assert.throws(() => verify(dishonest), /现场证据/u);
+});
+
+test('迟到补记区分观察日与收到日，受理后现行判读待重审且原成果保持', t => {
+  const app = harness(t);
+  app.doIt('visit', observed('terrace', 7));
+  app.doIt('interpret', verdict('terrace', 'loss'));
+  assert.equal(app.doIt('issue', publicInput(['terrace'], '阶段成果')).edition, 'A-001');
+  const issued = app.read();
+  const oldBytes = report(edition(issued, 'A-001'));
+  assert.match(oldBytes, /"退化信号","7"/u);
+
+  const receipt = app.doIt('visit', late('terrace', 3, 9));
+  assert.equal(receipt.visit, 'terrace:2');
+  const reopened = selectedPlot(app.read(), 'terrace');
+  assert.equal(reopened.status, '待重判');
+  assert.equal(reopened.review, null);
+  assert.equal(reopened.previousReview.result, 'loss');
+  assert.deepEqual(reopened.visits.map(item => [item.day, item.received]), [[7, 7], [3, 9]]);
+  assert.equal(reopened.observation.id, 'terrace:2');
+  assert.equal(reopened.evaluation.result, 'loss');
+  assert.deepEqual(reopened.editions.map(item => item.id), ['A-001']);
+  const queue = triage(app.read());
+  assert.equal(queue.rows[0].job, 'repair');
+  assert.equal(queue.rows[0].currentDay, 3);
+  assert.equal(queue.rows[0].currentReceived, 9);
+  assert.equal(queue.rows[0].reviewedDay, 7);
+
+  assert.throws(() => app.doIt('issue', publicInput(['terrace'], '抢发成果')), {code: 'missing_review'});
+  app.doIt('interpret', verdict('terrace', 'loss'));
+  const current = selectedPlot(app.read(), 'terrace');
+  assert.equal(current.review.observation, 'terrace:2');
+  assert.equal(app.doIt('issue', publicInput(['terrace'], '补证后成果')).edition, 'A-002');
+
+  const after = app.read();
+  assert.equal(report(edition(after, 'A-001')), oldBytes);
+  const archive = archivedPlot(after, 'A-001', 'terrace');
+  assert.equal(archive.row.observation.day, 7);
+  assert.deepEqual(archive.observationsAfter, [{day: 3, received: 9, result: 'loss', confidence: 'direct'}]);
+  assert.deepEqual(archivedPlot(issued, 'A-001', 'terrace').observationsAfter, []);
+  assert.equal(edition(after, 'A-002').rows[0].observation.day, 3);
+  assert.deepEqual(difference(edition(after, 'A-001'), edition(after, 'A-002')).updated, [
+    {id: 'terrace', label: '梯田北缘', old: 'loss', current: 'loss', first: 7, last: 3},
+  ]);
+  assert.doesNotThrow(() => verify(after));
+});
+
+test('补记不得冒充当时已收到的证据，收到时序与观察日唯一性受约束', t => {
+  const app = harness(t);
+  app.doIt('visit', observed('terrace', 7));
+  app.doIt('visit', late('terrace', 3, 9));
+  const before = app.read();
+  for (const [request, code] of [
+    [late('terrace', 5, 8), 'old_day'],
+    [late('terrace', 5, 9), 'old_day'],
+    [observed('terrace', 8), 'old_day'],
+    [late('terrace', 10, 8), 'early_receipt'],
+    [{...late('terrace', 4, 10), received: 40}, 'invalid_number'],
+    [late('terrace', 7, 10), 'duplicate_day'],
+    [late('terrace', 3, 10), 'duplicate_day'],
+  ]) assert.throws(() => app.doIt('visit', request), {code});
+  assert.deepEqual(app.read(), before);
+  app.doIt('visit', late('terrace', 5, 10));
+  assert.deepEqual(app.read().plots.terrace.visits.map(item => [item.day, item.received]),
+    [[7, 7], [3, 9], [5, 10]]);
+  const tampered = structuredClone(app.read());
+  tampered.plots.terrace.visits[1].received = 2;
+  assert.throws(() => verify(tampered), /现场记录时序/u);
+  const reordered = structuredClone(app.read());
+  reordered.plots.terrace.visits[2].received = 9;
+  assert.throws(() => verify(reordered), /现场记录时序/u);
+  const duplicated = structuredClone(app.read());
+  duplicated.plots.terrace.visits[2].day = 3;
+  assert.throws(() => verify(duplicated), /现场记录时序/u);
 });

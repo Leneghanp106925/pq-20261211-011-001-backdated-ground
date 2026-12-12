@@ -8,6 +8,9 @@ import {server} from '../station/server.js';
 export function observed(plot = 'terrace', day = 3, result = 'loss', confidence = 'direct') {
   return {plot, day, result, confidence, staff: '现场岗位', note: '合成观察说明'};
 }
+export function late(plot = 'terrace', day = 3, received = 9, result = 'loss', confidence = 'direct') {
+  return {...observed(plot, day, result, confidence), received, note: '迟到补记说明'};
+}
 export function verdict(plot = 'terrace', result = 'loss') {
   return {plot, result, author: '判读岗位', explanation: '地面资料与影像对照'};
 }

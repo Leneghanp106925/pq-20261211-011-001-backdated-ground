@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {join} from 'node:path';
 import {ledger} from '../station/ledger.js';
-import {harness, observed, verdict, publicInput, temporary, http} from './helpers.js';
+import {harness, observed, late, verdict, publicInput, temporary, http} from './helpers.js';
 import {decode} from '../imagery/codec.js';
 
 test('重启后旧写入号返回第一次结果并保留独立工作版', async t => {
@@ -101,6 +101,40 @@ test('通过公开路由完成登记与签发，再读旧原据和新待办', as
   assert.deepEqual(archived.observationsAfter.map(item => item.day), [6]);
   assert.equal(await (await app.get('/api/editions/A-001.csv')).text(), first);
   assert.equal((await app.get('/api/editions/A-001?sequence=1')).status, 404);
+});
+
+test('迟到补记经公开路由受理，原成果证据与 CSV 保持签发时内容', async t => {
+  const app = await http(t);
+  assert.equal((await app.post('visit', 'seed_v_701', observed('terrace', 7))).status, 201);
+  assert.equal((await app.post('interpret', 'seed_r_701', verdict('terrace', 'loss'))).status, 201);
+  assert.equal((await app.post('issue', 'seed_i_701', publicInput(['terrace'], '阶段成果'))).status, 201);
+  const csv = await app.get('/api/editions/A-001.csv');
+  const original = await csv.text();
+  assert.match(original, /"退化信号","7"/u);
+
+  const sequence = app.read().sequence;
+  const supplement = await app.post('visit', 'late_v_301', late('terrace', 3, 9), sequence);
+  assert.equal(supplement.status, 201);
+  const replay = await app.post('visit', 'late_v_301', late('terrace', 3, 9), sequence);
+  assert.equal(replay.status, 200);
+  assert.equal((await replay.json()).replayed, true);
+  const conflict = await app.post('visit', 'late_v_301', late('terrace', 4, 9), sequence);
+  assert.equal(conflict.status, 409);
+  assert.equal((await conflict.json()).error, 'different_request');
+
+  const plot = await (await app.get('/api/plot/terrace')).json();
+  assert.equal(plot.status, '待重判');
+  assert.deepEqual(plot.visits.map(item => [item.day, item.received]), [[7, 7], [3, 9]]);
+  assert.deepEqual(plot.editions.map(item => item.id), ['A-001']);
+  const blocked = await app.post('issue', 'rush_i_901', publicInput(['terrace'], '抢发成果'));
+  assert.equal(blocked.status, 409);
+  assert.equal((await blocked.json()).error, 'missing_review');
+
+  const archived = await (await app.get('/api/editions/A-001/plots/terrace')).json();
+  assert.equal(archived.row.observation.day, 7);
+  assert.deepEqual(archived.observationsAfter, [{day: 3, received: 9, result: 'loss', confidence: 'direct'}]);
+  assert.equal(await (await app.get('/api/editions/A-001.csv')).text(), original);
+  assert.equal(app.read().plots.terrace.visits.length, 2);
 });
 
 test('不合法 API、工作版和请求正文有一致的状态响应', async t => {

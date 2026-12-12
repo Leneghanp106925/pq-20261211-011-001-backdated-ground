@@ -6,10 +6,11 @@ export function archivedPlot(state, id, name) {
   const row = build.rows.find(candidate => candidate.id === name);
   demand(row, 'not_in_edition', '该成果不含此图斑', 404);
   const current = item(state.plots, name, '图斑');
-  const later = current.visits.filter(observation => observation.day > row.observation.day);
+  const later = current.visits.slice(row.review.revision);
   return {
     id, heading: build.heading, basedOn: build.basedOn, row,
-    observationsAfter: later.map(visit => ({day: visit.day, result: visit.result, confidence: visit.confidence})),
+    observationsAfter: later.map(visit => ({day: visit.day, received: visit.received,
+      result: visit.result, confidence: visit.confidence})),
   };
 }
 

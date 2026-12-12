@@ -28,6 +28,7 @@ export function triage(state) {
       result: evaluation.result, reason: evaluation.reason,
       needsDirect: evaluation.reason === 'low_coverage',
       currentDay: visit?.day ?? null,
+      currentReceived: visit?.received ?? null,
       reviewedDay: plot.review ? plot.visits.find(item => item.id === plot.review.observation)?.day : null,
     };
   });

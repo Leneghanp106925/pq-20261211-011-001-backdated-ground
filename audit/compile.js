@@ -4,6 +4,7 @@ import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {gzipSync} from 'node:zlib';
 import {rollup} from 'rollup';
+import {minify} from 'terser';
 
 const assets = fileURLToPath(new URL('../browser/', import.meta.url));
 export const destination = fileURLToPath(new URL('../dist/', import.meta.url));
@@ -19,11 +20,18 @@ export async function compile(target = destination) {
     for (const mode of ['single', 'split']) {
       const dir = join(target, mode);
       await rm(dir, {recursive: true, force: true});
-      await mkdir(dir, {recursive: true});
-      const result = await project.write({
+      await mkdir(join(dir, 'chunks'), {recursive: true});
+      const result = await project.generate({
         dir, format: 'es', inlineDynamicImports: mode === 'single',
         entryFileNames: 'start.js', chunkFileNames: 'chunks/[name]-[hash].js',
       });
+      for (const item of result.output) {
+        if (item.type === 'chunk') {
+          const {code} = await minify(item.code, {module: true, compress: true, mangle: true});
+          item.code = code;
+        }
+        await writeFile(join(dir, item.fileName), item.type === 'chunk' ? item.code : item.source);
+      }
       for (const file of ['index.html', 'terrain.css']) await copyFile(join(assets, file), join(dir, file));
       table[mode] = result.output.filter(item => item.type === 'chunk').map(item => ({
         file: item.fileName, entry: item.isEntry, lazy: item.isDynamicEntry,

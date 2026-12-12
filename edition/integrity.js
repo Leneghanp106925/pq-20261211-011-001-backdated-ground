@@ -9,10 +9,14 @@ function invariant(value, id, label) {
 function verifyPlot(id, data) {
   invariant(data.revision === data.visits.length, id, '图斑版次');
   let earlier = 0;
+  const days = new Set();
   data.visits.forEach((visit, index) => {
     invariant(visit.id === id + ':' + (index + 1) && Number.isInteger(visit.day)
-      && visit.day > earlier && visit.day <= 31, id, '现场记录时序');
-    earlier = visit.day;
+      && visit.day >= 1 && visit.day <= 31 && Number.isInteger(visit.received)
+      && visit.received >= visit.day && visit.received <= 31 && visit.received > earlier
+      && !days.has(visit.day), id, '现场记录时序');
+    earlier = visit.received;
+    days.add(visit.day);
   });
   if (data.review) {
     invariant(data.visits[data.review.revision - 1]?.id === data.review.observation, id, '判读取据');

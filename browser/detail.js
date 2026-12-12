@@ -33,7 +33,9 @@ export async function render({board, selected, signal, go}) {
     changePanel(...frames.map(frame => frame.image)),
     inspectPixels(...frames.map(frame => frame.image)),
     contrast(board, data), review && e('p', {}, '已判读 · ' + board.outcomes[review.result]),
-    observation && e('p', {}, '第 ' + observation.day + ' 日地面记录 · ' + observation.note),
+    observation && e('p', {}, '第 ' + observation.day + ' 日地面记录' +
+      (observation.received > observation.day ? ' · 第 ' + observation.received + ' 日收到的补记' : '') +
+      ' · ' + observation.note),
     e('div', {class: 'actions'},
       action('填写地面记录及判读', () => go({view: 'survey', id: shape.id})),
       action('返回区域图斑', () => go({view: 'map'}))));

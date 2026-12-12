@@ -15,8 +15,9 @@ async function pixel(page, name) {
   return surface.evaluate(canvas => [...canvas.getContext('2d').getImageData(3, 4, 1, 1).data]);
 }
 
-async function writeVisit(page, day, result, confidence, note, drop = false) {
+async function writeVisit(page, day, result, confidence, note, drop = false, received = null) {
   await field(page, '观测日').fill(String(day));
+  if (received !== null) await field(page, '收到日').fill(String(received));
   await field(page, '地面信号').selectOption(result);
   await field(page, '观察方式').selectOption(confidence);
   await field(page, '记录人').fill('现场核对岗');
@@ -37,12 +38,12 @@ async function writeVisit(page, day, result, confidence, note, drop = false) {
   await page.getByRole('row').filter({hasText: note}).waitFor();
 }
 
-async function review(page, result, note) {
+async function review(page, result, day, note) {
   await field(page, '判读结果').selectOption(result);
   await field(page, '判读人').fill('比对席');
   await field(page, '判读说明').fill(note);
   await button(page, '确认判读').click();
-  await page.getByText('本版判读已登记 · ' + note, {exact: true}).waitFor();
+  await page.getByText('本版判读已登记 · 取据第 ' + day + ' 日观察 · ' + note, {exact: true}).waitFor();
 }
 
 async function issue(page, title, id) {
@@ -77,11 +78,27 @@ export async function inspectWatershed(page, measure) {
   await page.getByRole('img', {name: '区域影像 期末'}).waitFor();
   await measure('changed_period');
 
-  await button(page, '打开 梯田北缘').click();
+  await button(page, '现场补证 梯田北缘').click();
+  await heading(page, '梯田北缘 · 地面核验').waitFor();
+  await field(page, '观测日').waitFor();
+  await field(page, '收到日').waitFor();
+  await page.getByRole('row').filter({hasText: '第七天阶段观测'}).waitFor();
+  await measure('supplement_form');
+  const csvBefore = await (await page.request.get('/api/editions/A-001.csv')).text();
+  assert.match(csvBefore, /"退化信号","7"/u);
+
+  await writeVisit(page, 3, 'loss', 'direct', '迟到的直接观察', true, 9);
+  await page.getByText('待重判', {exact: true}).waitFor();
+  await page.getByRole('row').filter({hasText: '第七天阶段观测'}).waitFor();
+  await page.getByRole('row').filter({hasText: '补记'}).waitFor();
+  await measure('supplement_saved');
+
+  await button(page, '返回影像对照').click();
   await heading(page, '梯田北缘 · 网格 2/2').waitFor();
   const first = await pixel(page, '细看影像 期初');
   const last = await pixel(page, '细看影像 期末');
   assert.ok(last[1] < first[1], '细看画布必须显示不同观测期');
+  await page.getByText('第 3 日地面记录 · 第 9 日收到的补记 · 迟到的直接观察', {exact: true}).waitFor();
   await page.getByText('查看差值图层', {exact: true}).click();
   await page.getByRole('table', {name: '细格差值分布'}).waitFor();
   await page.getByText('核对原始像素', {exact: true}).click();
@@ -89,44 +106,61 @@ export async function inspectWatershed(page, measure) {
   await button(page, '查看像素行').click();
   await page.getByRole('table', {name: '第 5 行原始像素'}).waitFor();
   await measure('first_detail');
-  await button(page, '填写地面记录及判读').click();
-  await heading(page, '梯田北缘 · 地面核验').waitFor();
-  await writeVisit(page, 3, 'loss', 'direct', '地面与两种影像一致', true);
-  await review(page, 'loss', '允许确认退化信号');
-  await measure('first_survey');
+
   await button(page, '判读待办').click();
   await heading(page, '判读待办').waitFor();
-  await page.getByRole('row').filter({hasText: '梯田北缘'}).getByText('已核对', {exact: true}).waitFor();
-  await measure('first_queue');
+  await page.getByRole('row').filter({hasText: '梯田北缘'}).getByText('有新记录待重判', {exact: true}).waitFor();
+  await measure('supplement_queue');
 
-  await issue(page, '阶段成果', 'A-001');
-  const old = await download(page, 'A-001');
-  assert.match(old, /退化信号/u);
-  await measure('first_edition');
+  await button(page, '成果签发').click();
+  await heading(page, '成果签发').waitFor();
+  await page.getByText('暂无可签发图斑', {exact: true}).waitFor();
+  const current = await read(page, '/api/board');
+  const blocked = await page.request.post('/api/action/issue', {
+    headers: {'content-type': 'application/json', 'x-nonce': 'blocked_issue_d9'},
+    data: {sequence: current.sequence, plots: ['terrace'], heading: '抢发成果', author: '区域审读岗'},
+  });
+  assert.equal(blocked.status(), 409);
+  assert.equal((await blocked.json()).error, 'missing_review');
+  await measure('issue_blocked');
+
+  await button(page, '判读待办').click();
+  await heading(page, '判读待办').waitFor();
+  await button(page, '处理 梯田北缘').click();
+  await heading(page, '梯田北缘 · 地面核验').waitFor();
+  await review(page, 'loss', 3, '补记与两种影像一致，维持退化信号');
+  await issue(page, '补证后成果', 'A-002');
+  await measure('second_edition');
+
   await button(page, '区域图斑').click();
-  await button(page, '打开 梯田北缘').click();
-  await button(page, '填写地面记录及判读').click();
-  await writeVisit(page, 5, 'gain', 'direct', '补做现场记录');
-  await page.getByText('待重判', {exact: true}).waitFor();
-  await review(page, 'unresolved', '地面与区域影像不同');
-  await issue(page, '补测后成果', 'A-002');
+  await button(page, '现场补证 梯田北缘').click();
+  await heading(page, '梯田北缘 · 地面核验').waitFor();
+  await page.getByRole('row').filter({hasText: '第七天阶段观测'}).waitFor();
+  await page.getByRole('row').filter({hasText: '迟到的直接观察'}).waitFor();
+  await measure('supplement_listed');
+
+  await button(page, '查看 A-001 原依据').click();
+  await heading(page, 'A-001 · 梯田北缘').waitFor();
+  await page.getByText('签发工作版 2 · 当时的地面记录日 7', {exact: true}).waitFor();
+  await page.getByRole('row').filter({hasText: '补记'}).waitFor();
+  await measure('archived_edition');
+
+  await button(page, '返回成果').click();
+  await heading(page, 'A-001 · 阶段成果').waitFor();
+  const old = await download(page, 'A-001');
+  assert.equal(old, csvBefore);
   await button(page, '返回成果列表').click();
   await button(page, '比较成果').click();
   await heading(page, 'A-001 → A-002').waitFor();
   const diff = await read(page, '/api/changes?from=A-001&to=A-002');
   assert.deepEqual(diff.updated.map(row => [row.id, row.old, row.current, row.first, row.last]),
-    [['terrace', 'loss', 'unresolved', 3, 5]]);
-  await button(page, '返回成果列表').click();
-  await button(page, '查看 A-001').click();
-  await heading(page, 'A-001 · 阶段成果').waitFor();
-  assert.equal(await download(page, 'A-001'), old);
-  await button(page, '查看 梯田北缘 原证据').click();
-  await heading(page, 'A-001 · 梯田北缘').waitFor();
-  const archive = await read(page, '/api/editions/A-001/plots/terrace');
-  assert.equal(archive.row.observation.day, 3);
-  assert.deepEqual(archive.observationsAfter.map(row => row.day), [5]);
-  await measure('archived_edition');
+    [['terrace', 'loss', 'loss', 7, 3]]);
   const observation = await read(page, '/api/plot/terrace');
   assert.equal(observation.visits.length, 2);
+  assert.deepEqual(observation.visits.map(item => [item.day, item.received]), [[7, 7], [3, 9]]);
+  const archive = await read(page, '/api/editions/A-001/plots/terrace');
+  assert.equal(archive.row.observation.day, 7);
+  assert.deepEqual(archive.observationsAfter, [{day: 3, received: 9, result: 'loss', confidence: 'direct'}]);
+  await measure('final');
   return {first, last, diff, old, observation, archive};
 }
